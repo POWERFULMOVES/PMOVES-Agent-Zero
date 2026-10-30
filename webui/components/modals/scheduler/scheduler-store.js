@@ -1,10 +1,17 @@
 import { createStore } from "/js/AlpineStore.js";
-import { formatDateTime, getUserTimezone } from "/js/time-utils.js";
+import { fetchApi } from "/js/api.js";
+import { openModal, closeModal } from "/js/modals.js";
+import {
+  formatDateTime,
+  getUserDateTimeParts,
+  getUserTimezone,
+  toUserISOString,
+  toUserWallClockISOString,
+} from "/js/time-utils.js";
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
 import { store as projectsStore } from "/components/projects/projects-store.js";
 import { store as notificationsStore } from "/components/notifications/notification-store.js";
 
-const API = globalThis.fetchApi || globalThis.fetch;
 const VIEW_MODE_STORAGE_KEY = "scheduler_view_mode";
 const NOTIFICATION_DURATION = {
   success: 3,
@@ -175,18 +182,18 @@ function normalizePlanStruct(plan) {
   const sanitized = clone.todo
     .map((value) => new Date(value))
     .filter((date) => !Number.isNaN(date.getTime()))
-    .map((date) => date.toISOString())
+    .map((date) => toUserISOString(date))
     .sort();
   clone.todo = sanitized;
   clone.done = clone.done
     .map((value) => new Date(value))
     .filter((date) => !Number.isNaN(date.getTime()))
-    .map((date) => date.toISOString());
+    .map((date) => toUserISOString(date));
   if (clone.in_progress) {
     const inProgress = new Date(clone.in_progress);
     clone.in_progress = Number.isNaN(inProgress.getTime())
       ? null
-      : inProgress.toISOString();
+      : toUserISOString(inProgress);
   }
   return clone;
 }
@@ -268,7 +275,7 @@ function buildPayloadFromEditingTask(editingTask, { isCreating = false } = {}) {
 
 async function callSchedulerEndpoint(endpoint, payload = {}, defaultError) {
   try {
-    const response = await API(endpoint, {
+    const response = await fetchApi(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -276,12 +283,12 @@ async function callSchedulerEndpoint(endpoint, payload = {}, defaultError) {
       body: JSON.stringify(payload),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, error: data?.error || defaultError || "Scheduler request failed" };
+    if (!response.ok || data?.error) {
+      return { ok: false, error: data?.error || defaultError || "Task request failed" };
     }
     return { ok: true, data };
   } catch (error) {
-    return { ok: false, error: error?.message || defaultError || "Scheduler request failed" };
+    return { ok: false, error: error?.message || defaultError || "Task request failed" };
   }
 }
 
@@ -347,7 +354,7 @@ const notificationChannels = {
   error: "frontendError",
 };
 
-function pushNotification(type, message, title = "Scheduler", duration) {
+function pushNotification(type, message, title = "Tasks", duration) {
   const channel = notificationChannels[type];
   if (!channel || typeof notificationsStore[channel] !== "function") return;
   const ttl = duration ?? NOTIFICATION_DURATION[type] ?? 4;
@@ -382,6 +389,8 @@ function setupPlannerInput(inputId) {
   wrapper.appendChild(input);
   input.classList.add("scheduler-flatpickr-input");
 
+  const nowParts = getUserDateTimeParts();
+  const roundedMinute = Math.ceil(nowParts.minute / 5) * 5;
   const options = {
     dateFormat: "Y-m-d H:i",
     enableTime: true,
@@ -392,8 +401,8 @@ function setupPlannerInput(inputId) {
     positionElement: wrapper,
     theme: "scheduler-theme",
     minuteIncrement: 5,
-    defaultHour: new Date().getHours(),
-    defaultMinute: Math.ceil(new Date().getMinutes() / 5) * 5,
+    defaultHour: roundedMinute >= 60 ? (nowParts.hour + 1) % 24 : nowParts.hour,
+    defaultMinute: roundedMinute % 60,
     onOpen(selectedDates, dateStr, instance) {
       instance.calendarContainer.style.zIndex = "9999";
       instance.calendarContainer.style.position = "absolute";
@@ -471,6 +480,7 @@ const schedulerStoreModel = {
   isCreating: false,
   isEditing: false,
   editingTask: defaultEditingTask(),
+  promptField: "prompt",
   selectedProjectSlug: "",
   projectOptions: [],
 
@@ -671,12 +681,8 @@ const schedulerStoreModel = {
     } catch (error) {
       this.notifyError(`Failed to save task: ${error.message}`);
       return;
-    } finally {
-      this.destroyFlatpickr("all");
-      this.resetEditingTask();
-      this.isCreating = false;
-      this.isEditing = false;
     }
+    this.cancelEdit();
   },
 
   async runTask(taskId) {
@@ -748,8 +754,19 @@ const schedulerStoreModel = {
   },
 
   // Domain helpers -----------------------------------------------------------
+  openPromptEditor(field) {
+    if (!["system_prompt", "prompt"].includes(field)) return;
+    this.promptField = field;
+    return openModal("modals/scheduler/scheduler-prompt-editor.html");
+  },
+
+  closePromptEditor() {
+    return closeModal("modals/scheduler/scheduler-prompt-editor.html");
+  },
+
   resetEditingTask() {
     this.editingTask = defaultEditingTask();
+    this.promptField = "prompt";
     this.selectedProjectSlug = "";
   },
 
@@ -1014,10 +1031,7 @@ const schedulerStoreModel = {
     this.isEditing = false;
     await this.refreshProjectOptions();
 
-    let initialProject = this.deriveActiveProject();
-    if (!initialProject && this.projectOptions.length > 0) {
-      initialProject = { ...this.projectOptions[0] };
-    }
+    const initialProject = this.deriveActiveProject();
 
     this.editingTask = defaultEditingTask({
       token: this.generateRandomToken(),
@@ -1073,7 +1087,7 @@ const schedulerStoreModel = {
       return;
     }
 
-    this.editingTask.plan.todo.push(selectedDate.toISOString());
+    this.editingTask.plan.todo.push(toUserWallClockISOString(selectedDate));
     this.editingTask.plan.todo.sort();
 
     if (input._flatpickr) {

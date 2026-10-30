@@ -454,35 +454,38 @@ def configure_websocket_namespaces(
 
 
 def run():
-    PrintStyle().print("Initializing framework...")
+    configure_process_environment()
+    PrintStyle().print("Initializing Python framework...")
+    PrintStyle().print("Checking for data migration...")
+    run_migration_checks()
 
-    # migrate data before anything else
+    PrintStyle().print("Preparing web server runtime...")
+    server_runtime, host, port = prepare_web_runtime()
+
+    PrintStyle().print("Initializing Agent Zero components...")
+    finish_init = init_a0()
+    if callable(finish_init):
+        finish_init()
+
+    PrintStyle().print("Starting UI/API server...")
+    start_web_server(server_runtime, host, port)
+
+
+def run_migration_checks() -> None:
     initialize.initialize_migration()
 
-    # # Suppress only request logs but keep the startup messages
-    # from werkzeug.serving import WSGIRequestHandler
-    # from werkzeug.serving import make_server
-    # from werkzeug.middleware.dispatcher import DispatcherMiddleware
-    # from a2wsgi import ASGIMiddleware
 
-    PrintStyle().print("Starting server...")
-
-    # class NoRequestLoggingWSGIRequestHandler(WSGIRequestHandler):
-    #     def log_request(self, code="-", size="-"):
-    #         pass  # Override to suppress request logging
-
-    # Get configuration from environment
-    port = runtime.get_web_ui_port()
+def prepare_web_runtime() -> tuple[UiServerRuntime, str, int]:
     host = (
         runtime.get_arg("host") or dotenv.get_dotenv_value("WEB_UI_HOST") or "localhost"
     )
+    port = runtime.get_web_ui_port()
+    server_runtime = UiServerRuntime.create()
+    server_runtime.register_http_routes()
+    server_runtime.register_transport_handlers()
 
-    def register_api_handler(app, handler: type[ApiHandler]):
-        name = handler.__module__.split(".")[-1]
-        instance = handler(app, lock)
+    return server_runtime, host, port
 
-        async def handler_wrap() -> BaseResponse:
-            return await instance.handle_request(request=request)
 
         if handler.requires_loopback():
             handler_wrap = requires_loopback(handler_wrap)
@@ -538,11 +541,13 @@ def run():
 
     asgi_app = ASGIApp(socketio_server, other_asgi_app=starlette_app)
 
+def create_flush_callback():
     def flush_and_shutdown_callback() -> None:
         """
         TODO(dev): add cleanup + flush-to-disk logic here.
         """
         return
+
     flush_ran = False
 
     def _run_flush(reason: str) -> None:
@@ -555,61 +560,32 @@ def run():
         except Exception as e:
             PrintStyle.warning(f"Shutdown flush failed ({reason}): {e}")
 
-    config = uvicorn.Config(
-        asgi_app,
-        host=host,
-        port=port,
-        log_level="info",
-        access_log=_settings.get("uvicorn_access_logs_enabled", False),
-        ws="wsproto",
-    )
-    server = uvicorn.Server(config)
-
-    class _UvicornServerWrapper:
-        def __init__(self, server: uvicorn.Server):
-            self._server = server
-
-        def shutdown(self) -> None:
-            _run_flush("shutdown")
-            self._server.should_exit = True
-
-    process.set_server(_UvicornServerWrapper(server))
-
-    PrintStyle().debug(f"Starting server at http://{host}:{port} ...")
-    threading.Thread(target=wait_for_health, args=(host, port), daemon=True).start()
-    try:
-        server.run()
-    finally:
-        _run_flush("server_exit")
+    return _run_flush
 
 
-def wait_for_health(host: str, port: int):
-    url = f"http://{host}:{port}/health"
-    while True:
-        try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
-                if resp.status == 200:
-                    PrintStyle().print("Agent Zero is running.")
-                    return
-        except Exception:
-            pass
-        time.sleep(1)
-
-
+@extension.extensible
 def init_a0():
-    # initialize contexts and MCP
+    init_preload = initialize.initialize_preload()
     init_chats = initialize.initialize_chats()
-    # only wait for init chats, otherwise they would seem to disappear for a while on restart
     init_chats.result_sync()
 
-    initialize.initialize_mcp()
-    # start job loop
-    initialize.initialize_job_loop()
-    # preload
-    initialize.initialize_preload()
+    def finish_init():
+        # Give the first chat a warm model without waiting indefinitely on downloads.
+        if init_preload:
+            try:
+                init_preload.result_sync(timeout=10)
+            except TimeoutError:
+                pass
+            except Exception as e:
+                PrintStyle().error(f"Error waiting for preload: {e}")
+
+        initialize.initialize_mcp()
+        initialize.initialize_job_loop()
+
+    # Let end hooks run during warmup before waiting and starting MCP/jobs.
+    return finish_init
 
 
-# run the internal server
 if __name__ == "__main__":
     runtime.initialize()
     dotenv.load_dotenv()
