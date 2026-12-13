@@ -47,8 +47,10 @@ export const store = createStore("orchestratorStore", {
     if (!config[agent.id]) config[agent.id] = {};
     const cfg = config[agent.id];
     if (!cfg.binary) cfg.binary = agent.id === "a0" ? "a0" : (agent.id === "cursor" ? "agent" : agent.id);
-    if (agent.id === "codex" && cfg.bypass_sandbox === undefined) {
-      cfg.bypass_sandbox = true;
+    if (agent.id === "codex") {
+      delete cfg.bypass_sandbox;
+      if (!cfg.sandbox_mode) cfg.sandbox_mode = "read-only";
+      if (!cfg.approval_policy) cfg.approval_policy = "never";
     }
     if (agent.id === "claude") {
       if (!cfg.permission_mode) cfg.permission_mode = "bypassPermissions";

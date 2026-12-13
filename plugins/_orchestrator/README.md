@@ -79,12 +79,15 @@ The skill must not use Computer Use to drive coding-agent terminals or TUIs.
 It uses headless CLI commands. The ACP community plugin can be a separate path
 when explicitly requested or when direct CLI automation is unsuitable.
 
-The reference files contain the copy-ready commands, for example Codex:
+The reference files contain the copy-ready commands. Codex defaults to a read-only sandbox and rejects out-of-sandbox escalation in headless mode:
 
 ```bash
+git -C "$WORKDIR" rev-parse --show-toplevel >/dev/null
 cd "$WORKDIR"
-codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox "$TASK"
+codex exec --sandbox read-only --ask-for-approval never "$TASK"
 ```
+
+A workspace write requires explicit user approval for the exact task and an isolated Git worktree. The Codex reference adds a separate `CODEX_ALLOW_WRITES=1` guard and uses `--sandbox workspace-write`; it never falls back to a sandbox-bypass or Git-repository-check-bypass flag when the sandbox is unavailable.
 
 Claude Code defaults to skip permissions for non-interactive runs:
 
@@ -142,7 +145,8 @@ a0:
 codex:
   binary: codex
   model: ""
-  bypass_sandbox: true
+  sandbox_mode: read-only
+  approval_policy: never
 claude:
   binary: claude
   model: ""
