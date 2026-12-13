@@ -332,16 +332,16 @@
                   </div>
                 </div>
 
-                <div class="ta-field ta-field-toggle" x-show="agent.id === 'codex'">
+                <div class="ta-field" x-show="agent.id === 'codex'">
                   <div class="field-label">
-                    <div class="field-title">Bypass sandbox</div>
-                    <div class="field-description">Needed in this Docker runtime.</div>
+                    <div class="field-title">Sandbox mode</div>
+                    <div class="field-description">Read-only by default. Workspace writes require explicit user approval and an isolated Git worktree.</div>
                   </div>
                   <div class="field-control">
-                    <label class="toggle">
-                      <input type="checkbox" x-model="config[agent.id].bypass_sandbox" />
-                      <span class="toggler"></span>
-                    </label>
+                    <select x-model="config[agent.id].sandbox_mode">
+                      <option value="read-only">Read only</option>
+                      <option value="workspace-write">Workspace write</option>
+                    </select>
                   </div>
                 </div>
 

@@ -20,6 +20,7 @@
 - Settings UI is for status and command defaults. It must not offer generic install buttons; install/login belongs to the skill-guided human-in-the-loop shell workflow.
 - Credentials must never be hardcoded or printed. Plugin-owned state belongs under `data/<adapter>/` and external CLI state stays in the CLI's own home/config paths.
 - Agent Zero headless is the first adapter. Its setup flow is the exception: ask whether to use this same Agent Zero instance or another/spun-up instance when the target is not specified.
+- Codex headless runs default to a read-only sandbox with approvals disabled so escalation fails closed. Do not use sandbox-bypass or Git-repository-check-bypass flags. Workspace writes require explicit user approval for the exact task and an isolated Git worktree; keep out-of-sandbox escalation disabled in headless mode.
 
 ## Work Guidance
 

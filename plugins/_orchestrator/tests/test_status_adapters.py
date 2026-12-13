@@ -72,6 +72,26 @@ def test_claude_defaults_skip_permissions():
     assert "permission_mode: bypassPermissions" in config_text
 
 
+def test_codex_defaults_fail_closed():
+    config_text = (Path(__file__).resolve().parents[1] / "default_config.yaml").read_text()
+    assert "sandbox_mode: read-only" in config_text
+    assert "approval_policy: never" in config_text
+    assert "bypass_sandbox" not in config_text
+
+
+def test_codex_settings_ui_defaults_fail_closed():
+    plugin_root = Path(__file__).resolve().parents[1]
+    store_text = (plugin_root / "webui" / "orchestrator-store.js").read_text()
+    html_text = (plugin_root / "webui" / "config.html").read_text()
+    assert "delete cfg.bypass_sandbox" in store_text
+    assert 'cfg.sandbox_mode = "read-only"' in store_text
+    assert 'cfg.approval_policy = "never"' in store_text
+    assert "Bypass sandbox" not in html_text
+    assert "config[agent.id].bypass_sandbox" not in html_text
+    assert 'option value="read-only"' in html_text
+    assert 'option value="workspace-write"' in html_text
+
+
 def test_grok_defaults_headless_automation():
     config_text = (Path(__file__).resolve().parents[1] / "default_config.yaml").read_text()
     assert "grok:" in config_text
@@ -200,7 +220,13 @@ def test_skill_documents_human_setup_loop_and_a0_exception():
 
     assert "CODEX_HOME" in codex_text
     assert "codex login" in codex_text
-    assert "--dangerously-bypass-approvals-and-sandbox" in codex_text
+    assert "codex exec --sandbox read-only --ask-for-approval never" in codex_text
+    assert "codex exec --sandbox workspace-write --ask-for-approval never" in codex_text
+    assert "CODEX_ALLOW_WRITES" in codex_text
+    assert "explicit user approval" in codex_text
+    assert 'git -C "$WORKDIR" rev-parse --show-toplevel' in codex_text
+    assert "--dangerously-bypass-approvals-and-sandbox" not in codex_text
+    assert "--skip-git-repo-check" not in codex_text
 
     assert "claude auth login" in claude_text
     assert "Do not start plain `claude`" in claude_text
@@ -255,6 +281,8 @@ if __name__ == "__main__":
     test_adapters_are_status_only()
     test_tool_runner_files_are_removed()
     test_claude_defaults_skip_permissions()
+    test_codex_defaults_fail_closed()
+    test_codex_settings_ui_defaults_fail_closed()
     test_cursor_defaults_headless_automation()
     test_cursor_detects_agent_zero_cursor_env_key()
     test_gemini_detects_supported_auth_sources()

@@ -4,7 +4,8 @@ a0:
 codex:
   binary: codex
   model: ""
-  bypass_sandbox: true
+  sandbox_mode: read-only
+  approval_policy: never
 claude:
   binary: claude
   model: ""
